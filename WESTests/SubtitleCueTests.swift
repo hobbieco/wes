@@ -558,6 +558,18 @@ struct CompareTests {
     }
 
     /// 겹치는 줄끼리 한 번씩, 짝이 없으면 혼자. 양쪽 순서는 그대로
+    /// 코드 보기에서 칠할 원문 부분
+    @Test func findsCueInSource() throws {
+        let srt = "1\r\n00:00:01,000 --> 00:00:02,000\r\n가\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n나\r\n"
+        let second = SubtitleCue.parse(srt, extension: "srt")[1]
+        let block = try #require(SubtitleCue.sourceRange(srt, extension: "srt", cue: second))
+        #expect(srt[block] == "2\r\n00:00:03,000 --> 00:00:04,000\r\n나")
+        let smi = "<SAMI><BODY>\n<SYNC Start=1000><P Class=KRCC>가\n<SYNC Start=2000><P Class=KRCC>&nbsp;\n</BODY></SAMI>\n"
+        let first = SubtitleCue.parse(smi, extension: "smi")[0]
+        let sync = try #require(SubtitleCue.sourceRange(smi, extension: "smi", cue: first))
+        #expect(smi[sync] == "<SYNC Start=1000><P Class=KRCC>가")
+    }
+
     @Test func pairsByOverlap() {
         let left = cues([(1000, 3000), (4000, 6000), (9000, 10000)])
         let right = cues([(1000, 3000), (4400, 6000), (7000, 8000)])

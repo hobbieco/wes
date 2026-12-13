@@ -10,6 +10,8 @@ struct SubtitleAppearance: Equatable {
     var borderColor = "#000000"
     var shadow = 0.0
     var shadowColor = "#00000000"
+    /// 영상 밖의 여백까지 쓴다. 끄면 보이는 영상 안에 둔다
+    var usesMargins = true
 }
 
 /// 영상·자막 설정. 설정 창의 값이 기본값이고, 오른쪽 패널은 그 사본을 잠깐 바꾼다
@@ -47,6 +49,7 @@ struct DisplaySettings: Equatable {
         subtitle.borderColor = text("subtitleBorderColor", subtitle.borderColor)
         subtitle.shadow = number("subtitleShadow", subtitle.shadow)
         subtitle.shadowColor = text("subtitleShadowColor", subtitle.shadowColor)
+        subtitle.usesMargins = defaults.object(forKey: "subtitleInMargins") as? Bool ?? subtitle.usesMargins
     }
 
     func save(to defaults: UserDefaults) {
@@ -55,7 +58,7 @@ struct DisplaySettings: Equatable {
             "subtitleFont": subtitle.family, "subtitleSize": subtitle.size, "subtitleColor": subtitle.color,
             "subtitleBorderStyle": subtitle.borderStyle.rawValue, "subtitleBorder": subtitle.border,
             "subtitleBorderColor": subtitle.borderColor, "subtitleShadow": subtitle.shadow,
-            "subtitleShadowColor": subtitle.shadowColor,
+            "subtitleShadowColor": subtitle.shadowColor, "subtitleInMargins": subtitle.usesMargins,
         ]
         for (key, value) in values { defaults.set(value, forKey: key) }
     }

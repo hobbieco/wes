@@ -87,8 +87,13 @@ enum SubtitleStyle {
     }
 }
 
-/// 고른 자막을 영상 칸에 겹쳐 그린다. 크기는 칸 높이에 비례하고 검은 여백까지 쓴다
+/// 고른 자막을 영상 칸에 겹쳐 그린다. 크기는 칸에 맞춘 영상의 높이에 비례하고,
+/// 자리는 설정에 따라 영상 밖 여백까지 쓰거나 보이는 영상 안
 struct SubtitleOverlay: View {
+    /// 보는 자막 대신 비교 자막을 그린다
+    var compared = false
+    /// 고른 영상 크기. nil 이면 칸에 맞춘다
+    var scaled: CGSize?
     @Environment(AppModel.self) private var model
     private var style: SubtitleAppearance { model.display.subtitle }
 
@@ -96,18 +101,34 @@ struct SubtitleOverlay: View {
         GeometryReader { geometry in
             TimelineView(.animation(paused: !model.playback.isPlaying)) { _ in
                 let time = Int((model.playback.position * 1000).rounded())
-                let markup = model.visibleCues.filter { $0.contains(time) && !$0.isBlank }.map(\.markup).joined(separator: "\n")
-                let scale = geometry.size.height / 720
+                let cues = compared ? model.comparedCues : model.visibleCues
+                let markup = cues.filter { $0.contains(time) && !$0.isBlank }.map(\.markup).joined(separator: "\n")
+                let cell = geometry.size
+                let picture = scaled
+                    ?? model.playback.videoSize.map { VideoSize.fitted($0, in: cell) } ?? cell
+                let area = style.usesMargins ? cell
+                    : CGSize(width: min(picture.width, cell.width), height: min(picture.height, cell.height))
+                let scale = scale(in: scaled ?? cell)
                 if !markup.isEmpty {
                     subtitle(markup, scale: scale)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, SubtitleStyle.marginX * scale)
                         .padding(.bottom, SubtitleStyle.marginY * scale)
-                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .bottom)
+                        .frame(width: area.width, height: area.height, alignment: .bottom)
+                        // 영상은 칸 가운데에 있다
+                        .frame(width: cell.width, height: cell.height)
                 }
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// 높이 720 을 1 로 본 크기. 칸이 좁으면 폭을 따라 줄어든다.
+    /// 영상 비율은 가로(16:9)·세로(9:16)만 가려, 화면 비율이 다른 영상도 같은 크기로 보인다
+    private func scale(in size: CGSize) -> CGFloat {
+        let isPortrait = model.playback.videoSize.map { $0.height > $0.width } ?? false
+        let ratio: CGFloat = isPortrait ? 9.0 / 16 : 16.0 / 9
+        return min(size.height, size.width / ratio) / 720
     }
 
     private func font(scale: CGFloat) -> NSFont {

@@ -79,6 +79,8 @@ struct SubtitleFields: View {
             NumberField(title: "Shadow Offset", value: $subtitle.shadow, range: 0...20)
             well($subtitle.shadowColor, or: .clear)
         }
+        Toggle("Subtitle in Margins", isOn: $subtitle.usesMargins)
+            .help("Place subtitles in the area outside the video. Off keeps them inside the picture")
     }
 
     private func row(_ title: String, @ViewBuilder content: () -> some View) -> some View {

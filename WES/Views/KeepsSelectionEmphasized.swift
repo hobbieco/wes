@@ -44,7 +44,56 @@ struct KeepsSelectionEmphasized: NSViewRepresentable {
 
 /// SwiftUI 의 scrollTo 는 아직 그리지 않은 먼 줄로 못 갈 때가 있어, AppKit 표를 줄 번호로 옮긴다
 final class TableBox {
-    weak var view: NSTableView?
+    weak var view: NSTableView? {
+        didSet { if view !== oldValue { observeScroll() } }
+    }
+    /// 위아래 스크롤을 함께 하는 표
+    weak var partner: TableBox?
+    private var scrollObserver: NSObjectProtocol?
+    /// 맞은편을 따라 옮기는 중. 그 알림으로 맞은편을 다시 옮기지 않는다
+    private var isFollowing = false
+
+    private func observeScroll() {
+        scrollObserver.map(NotificationCenter.default.removeObserver)
+        guard let clip = view?.enclosingScrollView?.contentView else { return }
+        // 새로 만든 표는 맞은편 위치에서 시작한다
+        if let partner { follow(partner) }
+        clip.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if let self { self.partner?.follow(self) }
+                }
+            }
+    }
+
+    /// 맨 위에 보이는 줄을 맞춘다. 표는 보여준 줄의 높이만 재서 두 표의 위치 값이 서로 다를 수 있다
+    private func follow(_ other: TableBox) {
+        guard !other.isFollowing, let source = other.view, let view,
+              let sourceClip = source.enclosingScrollView?.contentView,
+              let scroll = view.enclosingScrollView else { return }
+        let clip = scroll.contentView
+        // 머리글 아래의 첫 줄과, 그 줄에서 가려진 만큼
+        let header = sourceClip.contentInsets.top
+        let top = sourceClip.bounds.minY + header
+        let row = source.row(at: NSPoint(x: source.bounds.midX, y: top))
+        var y = sourceClip.bounds.minY
+        if row >= 0, row < view.numberOfRows {
+            y = view.rect(ofRow: row).minY + (top - source.rect(ofRow: row).minY) - header
+        }
+        guard abs(clip.bounds.minY - y) > 0.5 else { return }
+        isFollowing = true
+        defer { isFollowing = false }
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    /// 칸 폭이 바뀐 뒤 보이는 줄의 높이를 다시 잰다
+    func remeasure() {
+        guard let view else { return }
+        let rows = view.rows(in: view.visibleRect)
+        view.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: rows.location..<NSMaxRange(rows)))
+    }
 
     /// 줄 전체가 머리글에 가리지 않고 보이는지
     func shows(row: Int) -> Bool {

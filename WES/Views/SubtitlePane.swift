@@ -2,11 +2,22 @@ import SwiftUI
 
 struct SubtitlePane: View {
     @Environment(AppModel.self) private var model
+    /// 왼쪽(보는 자막) 표와 비교 표. 스크롤은 함께 움직인다
     @State private var tableBox = TableBox()
+    @State private var otherBox = TableBox()
     @AppStorage(SubtitleListPosition.key) private var listPosition = SubtitleListPosition.bottom
     @AppStorage(EditorLayout.showsVideoKey) private var showsVideo = true
     @AppStorage("showsVideoPanel") private var showsPanel = true
-    @State private var tableWidth: CGFloat = 1040
+    @State private var paneWidth: CGFloat = 1040
+    /// 입력칸의 높이. 입력칸은 줄을 접어 높아지므로 맞은편 줄도 같게 한다
+    @State private var editorHeight: CGFloat = 0
+    @State private var dragStartSplit: CGFloat?
+    /// 비교 중 왼쪽 표의 비율
+    @AppStorage("compareSplit") private var splitRatio = 0.5
+
+    private enum Side {
+        case current, other
+    }
 
     private var layout: EditorLayout {
         EditorLayout(model, position: listPosition, showsVideo: showsVideo, showsPanel: showsPanel)
@@ -21,22 +32,25 @@ struct SubtitlePane: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 currentBar
+                    .frame(width: layout.isComparing ? splitX : nil)
                 // 비교 자막은 항상 오른쪽. 드롭다운이 Compare 버튼 바로 뒤에 온다
                 if layout.isComparing { compareBar }
             }
             Divider()
-            if model.showsCode {
-                ScrollView {
-                    Text(model.subtitleSource)
-                        .font(.body.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(UIMetrics.barPadding)
-                }
-            } else {
-                cueTable
+            ZStack {
+                // 코드 보기에서 돌아올 때 스크롤 위치가 남도록 표는 두고 가린다
+                cueTables
+                    .opacity(model.showsCode ? 0 : 1)
+                    .disabled(model.showsCode)
+                    .accessibilityHidden(model.showsCode)
+                if model.showsCode { codeView }
             }
         }
+        // 가려진 표가 방향키를 받지 않게 한다
+        .onChange(of: model.showsCode) { _, shows in
+            if shows { NSApp.keyWindow?.makeFirstResponder(nil) }
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { paneWidth = $0 }
     }
 
     private var currentBar: some View {
@@ -68,28 +82,40 @@ struct SubtitlePane: View {
         model.subtitleChoices.map { ($0, model.state(ofSubtitle: $0.url)) }
     }
 
-    private var cueTable: some View {
-        Table(of: CompareRow.self, selection: Binding(get: { model.selectedCue ?? model.otherSelection },
-                                                      set: { select(row: $0) })) {
-            currentColumns
-            if layout.isComparing { otherColumns }
-        } rows: {
-            ForEach(rows) { TableRow($0) }
+    /// 비교 중이면 표 두 개. 줄은 같은 목록이라 선택도 같고, 짝이 없는 쪽은 빈 줄이 된다
+    private var cueTables: some View {
+        let rows = rows
+        return HStack(spacing: 0) {
+            configured(Table(of: CompareRow.self, selection: selection) {
+                currentColumns
+            } rows: {
+                ForEach(rows) { TableRow($0) }
+            }, side: .current)
+            // 비교 중에는 오른쪽 표의 스크롤 막대만 둔다
+            .scrollIndicators(layout.isComparing ? .never : .automatic)
+            .frame(width: layout.isComparing ? splitX : nil)
+            if layout.isComparing {
+                splitHandle
+                configured(Table(of: CompareRow.self, selection: selection) {
+                    otherColumns
+                } rows: {
+                    ForEach(rows) { TableRow($0) }
+                }, side: .other)
+                // 경계를 끄는 동안 칸 폭이 한 박자 늦게 줄어 가로 스크롤 막대가 깜빡인다
+                .scrollIndicators(.never, axes: .horizontal)
+            }
         }
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { tableWidth = $0 }
-        // 더블클릭(Return)하면 내용을 고친다. 태그도 같이 보인다
-        .contextMenu(forSelectionType: SubtitleCue.ID.self) { ids in
-            if ids.count == 1, let id = ids.first, id < CompareRow.otherOnlyID {
-                SwapButtons(model: model, row: id)
+        // 맞은편 줄에 입력칸 높이가 놓인 뒤에 줄 높이를 다시 잰다
+        .onChange(of: model.editingCue == nil ? 0 : editorHeight) {
+            Task {
+                try? await Task.sleep(for: .milliseconds(100))
+                tableBox.remeasure()
+                otherBox.remeasure()
             }
-        } primaryAction: { ids in
-            guard let id = ids.first else { return }
-            // 더블클릭한 쪽의 줄을 고친다
-            if clickedOtherColumn() {
-                if let other = rows.first(where: { $0.id == id })?.other { model.editOtherText(of: other.id) }
-            } else {
-                model.editText(of: id)
-            }
+        }
+        .onAppear {
+            tableBox.partner = otherBox
+            otherBox.partner = tableBox
         }
         // 막대를 잡을 때와 놓을 때 그 줄이 보이게 한다
         .onChange(of: model.draft?.id) { old, new in
@@ -113,18 +139,53 @@ struct SubtitlePane: View {
         .id(model.subtitle)
     }
 
+    private var splitHandle: some View {
+        SplitHandle {
+            let start = dragStartSplit ?? splitX
+            dragStartSplit = start
+            dragDivider(to: start + $0)
+        } onEnded: {
+            dragStartSplit = nil
+        }
+    }
+
+    /// 비교 중이면 표처럼 좌우로 나눠 두 파일을 보여준다
+    private var codeView: some View {
+        HStack(spacing: 0) {
+            CodeView(source: model.subtitleSource, selection: model.codeSelection(other: false))
+                .frame(width: layout.isComparing ? splitX : nil)
+            if layout.isComparing {
+                splitHandle
+                CodeView(source: model.comparedSource, selection: model.codeSelection(other: true))
+            }
+        }
+    }
+
+    private var selection: Binding<SubtitleCue.ID?> {
+        Binding(get: { model.selectedCue ?? model.otherSelection }, set: { select(row: $0) })
+    }
+
+    private func configured(_ table: some View, side: Side) -> some View {
+        table
+            // 더블클릭(Return)하면 내용을 고친다. 태그도 같이 보인다
+            .contextMenu(forSelectionType: SubtitleCue.ID.self) { ids in
+                if ids.count == 1, let id = ids.first, id < CompareRow.otherOnlyID {
+                    SwapButtons(model: model, row: id)
+                }
+            } primaryAction: { ids in
+                guard let id = ids.first else { return }
+                if side == .other {
+                    if let other = rows.first(where: { $0.id == id })?.other { model.editOtherText(of: other.id) }
+                } else {
+                    model.editText(of: id)
+                }
+            }
+    }
+
     /// 비교 자막의 줄 번호(otherOnlyID 를 더한 것)가 든 행
     private func rowID(of id: Int) -> Int {
         guard id >= CompareRow.otherOnlyID else { return id }
         return rows.first { $0.other?.id == id - CompareRow.otherOnlyID }?.id ?? id
-    }
-
-    private func clickedOtherColumn() -> Bool {
-        guard layout.isComparing, let view = tableBox.view, let event = NSApp.currentEvent,
-              [.leftMouseDown, .leftMouseUp].contains(event.type) else { return false }
-        let column = view.column(at: view.convert(event.locationInWindow, from: nil))
-        // 보는 쪽 5 칸 뒤가 비교 쪽
-        return column >= 5
     }
 
     private func select(row id: Int?) {
@@ -177,12 +238,13 @@ struct SubtitlePane: View {
         }
         .width(85)
         TableColumn("Text") { (row: CompareRow) in
-            Group {
+            rowSized(row, side: .current) {
                 if let cue = row.cue {
                     if model.editingCue == cue.id {
                         CueTextField(text: cue.markup) {
                             model.finishEditing($0, advances: $1)
                         }
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { editorHeight = $0 }
                     } else {
                         textCell(cue)
                     }
@@ -190,24 +252,20 @@ struct SubtitlePane: View {
                     missingCell
                 }
             }
-            .topAligned()
         }
-        // 초 단위 길이. 끝이 없으면 비운다
         TableColumn("Duration") { (row: CompareRow) in
-            Text(row.cue.flatMap { duration(of: $0) }.map { String(format: "%.3f", Double($0) / 1000) } ?? "")
-                .monospacedDigit()
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .topAligned()
+            durationCell(row.cue.flatMap { duration(of: $0, draft: draft(of: $0)) })
         }
         .width(70)
     }
 
-    /// 비교 자막은 글자만 고친다. 두 쪽이 같은 폭이 되게 내용 칸의 폭을 정한다
+    /// 비교 자막은 글자만 고친다
     @TableColumnBuilder<CompareRow, Never>
     private var otherColumns: some TableColumnContent<CompareRow, Never> {
         TableColumn("Start") { (row: CompareRow) in
             let start = row.other.map { otherDraft(of: $0)?.start ?? $0.start }
             timeCell(start, missing: row.other == nil, differs: differs(row, \.start))
+                .background(KeepsSelectionEmphasized(table: otherBox))
         }
         .width(85)
         TableColumn("End") { (row: CompareRow) in
@@ -216,27 +274,95 @@ struct SubtitlePane: View {
         }
         .width(85)
         TableColumn("Text") { (row: CompareRow) in
-            Group {
+            rowSized(row, side: .other) {
                 if let other = row.other {
                     if model.editingCue == CompareRow.otherOnlyID + other.id {
                         CueTextField(text: other.markup) { text, _ in model.finishEditing(text) }
+                            .onGeometryChange(for: CGFloat.self, of: \.size.height) { editorHeight = $0 }
                     } else {
-                        // 저장 전인 줄은 글자 앞에 점
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            if model.state(ofOther: other) != .saved {
-                                Image(systemName: "circle.fill").imageScale(.small)
-                                    .foregroundStyle(model.state(ofOther: other).color)
-                            }
-                            textCell(other)
-                        }
+                        otherTextCell(other)
                     }
                 } else {
                     missingCell
                 }
             }
-            .topAligned()
         }
-        .width(max(tableWidth / 2 - 200, 100))
+        TableColumn("Duration") { (row: CompareRow) in
+            if let other = row.other {
+                durationCell(duration(of: other, draft: otherDraft(of: other)))
+            } else {
+                missingCell.topAligned()
+            }
+        }
+        .width(70)
+    }
+
+    /// 좌우 표의 경계. 구분선을 끌어 정한 비율이고, 좁아서 양쪽 최소 폭이 안 나오면 반반
+    private var splitX: CGFloat {
+        splitRange.map { min(max(paneWidth * splitRatio, $0.lowerBound), $0.upperBound) } ?? paneWidth / 2
+    }
+
+    /// 양쪽 Text 칸이 100 이상 남는 경계의 범위
+    private var splitRange: ClosedRange<CGFloat>? {
+        let upper = paneWidth - Self.minRightWidth
+        return upper > Self.minLeftWidth ? Self.minLeftWidth...upper : nil
+    }
+
+    private func dragDivider(to x: CGFloat) {
+        guard let range = splitRange else { return }
+        // 가운데 근처에 놓으면 반반
+        splitRatio = abs(x - paneWidth / 2) < 8 ? 0.5 : min(max(x, range.lowerBound), range.upperBound) / paneWidth
+    }
+
+    private static let minLeftWidth: CGFloat = 460
+    private static let minRightWidth: CGFloat = 430
+
+    /// 맞은편 글자를 폭 0 으로 함께 놓아 두 표의 줄 높이를 같게 한다. 줄바꿈이 없어 높이는 폭과 상관없다
+    private func rowSized(_ row: CompareRow, side: Side, @ViewBuilder content: () -> some View) -> some View {
+        let opposite: Side = side == .current ? .other : .current
+        return HStack(alignment: .top, spacing: 0) {
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if layout.isComparing {
+                Group {
+                    if side == .current {
+                        if let other = row.other { otherTextCell(other) }
+                    } else if let cue = row.cue {
+                        textCell(cue)
+                    }
+                }
+                .fixedSize()
+                .frame(width: 0, alignment: .leading)
+                .hidden()
+                .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: isEditing(row, side: opposite) ? editorHeight : nil, alignment: .top)
+        .topAligned()
+    }
+
+    private func isEditing(_ row: CompareRow, side: Side) -> Bool {
+        let id = side == .current ? row.cue?.id : row.other.map { CompareRow.otherOnlyID + $0.id }
+        return id != nil && model.editingCue == id
+    }
+
+    /// 저장 전인 줄은 글자 앞에 점
+    private func otherTextCell(_ other: SubtitleCue) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if model.state(ofOther: other) != .saved {
+                Image(systemName: "circle.fill").imageScale(.small)
+                    .foregroundStyle(model.state(ofOther: other).color)
+            }
+            textCell(other)
+        }
+    }
+
+    /// 초 단위 길이. 끝이 없으면 비운다
+    private func durationCell(_ duration: Int?) -> some View {
+        Text(duration.map { String(format: "%.3f", Double($0) / 1000) } ?? "")
+            .monospacedDigit()
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .topAligned()
     }
 
     private func otherDraft(of cue: SubtitleCue) -> CueDraft? {
@@ -268,9 +394,15 @@ struct SubtitlePane: View {
         }
     }
 
-    // 여러 줄이면 줄 높이를 늘려 모두 보여준다. 표는 기본이 한 줄이라 제한을 푼다
+    /// 파일의 줄만 나눠 보여주고 긴 줄은 … 로 자른다. 화면의 줄 수가 파일의 줄 수와 같다
     private func textCell(_ cue: SubtitleCue) -> some View {
-        Text(model.showsTags ? cue.markup : cue.text).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        let lines = (model.showsTags ? cue.markup : cue.text)
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line.isEmpty ? " " : String(line)).lineLimit(1)
+            }
+        }
     }
 
     private var missingCell: some View {
@@ -299,8 +431,7 @@ struct SubtitlePane: View {
     }
 
     /// 밀리초. 파형에서 끄는 중에는 바뀌는 값
-    private func duration(of cue: SubtitleCue) -> Int? {
-        let changing = draft(of: cue)
+    private func duration(of cue: SubtitleCue, draft changing: CueDraft?) -> Int? {
         guard let end = changing.map(\.end) ?? cue.end else { return nil }
         return end - (changing?.start ?? cue.start)
     }
@@ -373,7 +504,7 @@ struct SubtitlePane: View {
         Toggle("Compare", isOn: Binding(get: { layout.isComparing }, set: { model.isComparing = $0 }))
             .toggleStyle(.button)
             .fixedSize()
-            .disabled(model.subtitleChoices.count < 2 || model.showsCode || !fits)
+            .disabled(model.subtitleChoices.count < 2 || !fits)
             .help(fits ? "Show another subtitle side by side" : "Turn off View > Show Video to compare")
     }
 }

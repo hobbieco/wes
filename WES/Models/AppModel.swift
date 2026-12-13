@@ -737,6 +737,18 @@ final class AppModel {
 
     private var document: SubtitleDocument? { subtitle.flatMap { documents[$0] } }
     var subtitleSource: String { document?.source ?? "" }
+    /// 코드 보기의 오른쪽
+    var comparedSource: String { compareSource.flatMap { documents[$0.url]?.source } ?? "" }
+
+    /// 코드 보기에서 칠할 곳: 선택한 줄이 적힌 부분. other 는 오른쪽(비교 자막)
+    func codeSelection(other: Bool) -> NSRange? {
+        let url = other ? compareSource?.url : subtitle
+        let id = other ? selectedOtherCue : selectedCue
+        let source = other ? comparedSource : subtitleSource
+        guard let url, let cue = (other ? comparedCues : cues).first(where: { $0.id == id }),
+              let range = SubtitleCue.sourceRange(source, extension: url.pathExtension, cue: cue) else { return nil }
+        return NSRange(range, in: source)
+    }
 
     /// 상태바에 보여줄 열린 자막의 형식·인코딩·줄바꿈
     var subtitleInfo: (type: String, encoding: String, lineEnding: String)? {

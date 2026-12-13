@@ -49,7 +49,7 @@ struct EditorLayout {
         self.position = position
         self.showsPanel = showsPanel
         hidesVideo = !showsVideo && model.canHideVideo
-        isComparing = model.isComparing && !model.showsCode
+        isComparing = model.isComparing
         // 화면에 다 들어가지 않으면 비교하지 않는다 (영상을 숨기면 들어간다)
         if isComparing, !fitsScreen { isComparing = false }
     }

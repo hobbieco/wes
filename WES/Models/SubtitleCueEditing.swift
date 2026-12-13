@@ -32,6 +32,26 @@ extension SubtitleCue {
         }
     }
 
+    /// 원문에서 이 줄이 적힌 곳. SRT 는 번호 줄부터 내용 끝까지, SMI 는 그 SYNC
+    static func sourceRange(_ source: String, extension type: String, cue: SubtitleCue) -> Range<String.Index>? {
+        switch type.lowercased() {
+        case "srt":
+            let blocks = srtBlocks(source)
+            guard blocks.indices.contains(cue.startMark) else { return nil }
+            return blocks[cue.startMark].head..<blocks[cue.startMark].text.upperBound
+        case "smi":
+            let syncs = syncMatches(in: source)
+            guard syncs.indices.contains(cue.startMark) else { return nil }
+            var range = syncRange(source, syncs: syncs, at: cue.startMark)
+            while !range.isEmpty, source[source.index(before: range.upperBound)].isWhitespace {
+                range = range.lowerBound..<source.index(before: range.upperBound)
+            }
+            return range
+        default:
+            return nil
+        }
+    }
+
     static func retext(_ source: String, extension type: String, cue: SubtitleCue, text: String) -> String {
         let newline = source.contains("\r\n") ? "\r\n" : "\n"
         var result = source
