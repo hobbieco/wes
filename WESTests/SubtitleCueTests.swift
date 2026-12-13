@@ -565,10 +565,13 @@ struct CompareTests {
         #expect(rows.map { $0.cue?.start } == [1000, 4000, nil, 9000])
         #expect(rows.map { $0.other?.start } == [1000, 4400, 7000, nil])
         #expect(Set(rows.map(\.id)).count == rows.count)
-        // 한 줄이 두 줄에 걸치면 더 많이 겹치는 쪽과 짝짓는다
-        let split = CompareRow.pair(cues([(1000, 5000)]), cues([(900, 1500), (1500, 5000)]))
-        #expect(split.map { $0.cue?.start } == [nil, 1000])
-        #expect(split.map { $0.other?.start } == [900, 1500])
+        // 한 줄이 두 줄에 걸치면 더 적게 겹쳐도 시작이 가까운 쪽과 짝짓는다
+        let split = CompareRow.pair(cues([(8542, 13542)]), cues([(8708, 11041), (11042, 13750)]))
+        #expect(split.map { $0.cue?.start } == [8542, nil])
+        #expect(split.map { $0.other?.start } == [8708, 11042])
+        // 앞줄의 꼬리에 걸친 것은 건너뛰고 시작이 가까운 줄과 짝짓는다
+        let tail = CompareRow.pair(cues([(10000, 15000)]), cues([(5000, 10200), (10100, 15000)]))
+        #expect(tail.map { $0.cue?.start } == [nil, 10000])
         #expect(!CompareRow.differs(1000, 1099) && CompareRow.differs(1000, 1100))
     }
 

@@ -25,14 +25,14 @@ struct CompareRow: Identifiable {
         return abs(a - b) >= tolerance
     }
 
-    /// 시간 순서를 지키며 겹치는 줄끼리 한 번씩 짝짓는다. 다음 줄과 더 많이 겹치면 지금 줄은 혼자 둔다
+    /// 시간 순서를 지키며 겹치는 줄끼리 한 번씩 짝짓는다. 다음 줄도 겹치고 시작이 더 가까우면 지금 줄은 혼자 둔다
     static func pair(_ cues: [SubtitleCue], _ others: [SubtitleCue]) -> [CompareRow] {
         var rows: [CompareRow] = []
         var i = 0, j = 0
         while i < cues.count, j < others.count {
             let cue = cues[i], other = others[j]
-            let shared = overlap(cue, other)
-            if shared <= 0 {
+            let gap = abs(cue.start - other.start)
+            if overlap(cue, other) <= 0 {
                 if cue.start <= other.start {
                     rows.append(CompareRow(cue: cue))
                     i += 1
@@ -40,10 +40,12 @@ struct CompareRow: Identifiable {
                     rows.append(CompareRow(other: other))
                     j += 1
                 }
-            } else if j + 1 < others.count, overlap(cue, others[j + 1]) > shared {
+            } else if j + 1 < others.count, overlap(cue, others[j + 1]) > 0,
+                      abs(cue.start - others[j + 1].start) < gap {
                 rows.append(CompareRow(other: other))
                 j += 1
-            } else if i + 1 < cues.count, overlap(cues[i + 1], other) > shared {
+            } else if i + 1 < cues.count, overlap(cues[i + 1], other) > 0,
+                      abs(cues[i + 1].start - other.start) < gap {
                 rows.append(CompareRow(cue: cue))
                 i += 1
             } else {
