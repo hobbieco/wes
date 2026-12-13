@@ -1,0 +1,7 @@
+WES (Want to Edit Subtitle)
+Copyright 2026 hobbieco
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+WES can run ffmpeg and ffprobe (https://ffmpeg.org) if you have installed them.
+They are not included with WES and are covered by their own licenses.
