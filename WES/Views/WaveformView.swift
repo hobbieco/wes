@@ -97,10 +97,10 @@ struct WaveformView: View {
             }
         }
         .frame(height: center + Self.waveHeight)
-        .help("Click the waveform for the start marker, right-click for the end marker. Drag a flag to move it, click it to remove. While paused, drag the waveform to scroll, drag the green range to move it or click it to clear it, drag a subtitle bar or its ends.")
+        .help("Click the waveform for the start marker, right-click for the end marker. Drag a flag to move it, click it to remove. Drag the waveform to scroll. While paused, drag the green range to move it or click it to clear it, drag a subtitle bar or its ends.")
     }
 
-    private var canPan: Bool { model.playback.hasItem && !model.playback.isPlaying }
+    private var canPan: Bool { model.playback.hasItem }
 
     /// 파형이 손에 붙어 움직인다: 왼쪽으로 끌면 뒤 시간
     private func pan(by translation: CGFloat, width: CGFloat) {
@@ -108,9 +108,10 @@ struct WaveformView: View {
         if panStart == nil {
             guard canPan, abs(translation) > Self.dragThreshold else { return }
             NSCursor.closedHand.set()
-            // 끄는 동안 플레이어의 늦은 위치를 따라가지 않는다
-            playback.isScrubbing = true
-            panStart = playback.currentTime
+            // 재생 막대처럼 끄는 동안은 멈추고, 놓으면 이어서 재생한다
+            let start = playback.position
+            playback.beginScrub()
+            panStart = start
         }
         playback.seek(to: playback.clamped((panStart ?? 0) - translation / width * seconds))
     }
@@ -380,6 +381,7 @@ struct WaveformView: View {
                 // 끝나지 못한 이전 끌기가 남아 있으면 버린다 (누른 직후에는 이동량이 0)
                 if value.translation == .zero {
                     drag = nil
+                    if panStart != nil { model.playback.endScrub() }
                     panStart = nil
                     rangeGrip = isInRange(value.startLocation, position: position, width: width) ? model.markers : nil
                     rangeMoved = false
@@ -470,7 +472,7 @@ struct WaveformView: View {
                     placeMarker(at: value.startLocation, isEnd: false, width: width)
                 }
                 if panStart != nil {
-                    model.playback.isScrubbing = false
+                    model.playback.endScrub()
                     NSCursor.arrow.set()
                 }
                 panStart = nil
