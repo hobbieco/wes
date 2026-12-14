@@ -1,5 +1,30 @@
 import Foundation
 
+/// 저장한 뒤 지운 줄이 있던 자리. 저장한 순서에서 뒤에 오는 남은 줄 앞이고, 없으면 끝이다
+struct Deletions: Equatable {
+    /// 이 줄 앞에서 지웠다
+    private(set) var before: Set<Int> = []
+    /// 끝에서 지운 언어 (대문자)
+    private(set) var atEnd: Set<String> = []
+
+    init() {}
+
+    /// pairs 는 저장한 줄 번호 → 지금의 줄 번호
+    init(_ saved: [SubtitleCue], pairs: [Int: Int]) {
+        var next: [String: Int] = [:]
+        for cue in saved.reversed() {
+            let language = cue.language.uppercased()
+            if let id = pairs[cue.id] {
+                next[language] = id
+            } else if let id = next[language] {
+                before.insert(id)
+            } else {
+                atEnd.insert(language)
+            }
+        }
+    }
+}
+
 /// 자막 한 줄. 시간은 밀리초. SMI 마지막 줄처럼 끝나는 시점이 없으면 end 는 nil
 struct SubtitleCue: Equatable, Identifiable {
     var id = 0

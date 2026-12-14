@@ -221,6 +221,8 @@ struct SubtitlePane: View {
             }
             .topAligned()
             .background(KeepsSelectionEmphasized(table: tableBox))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .deletionLines(row.cue, in: model.visibleCues, deletions: model.deletions)
             // 줄 배경 왼쪽의 여백에 긋는다
             .overlay(alignment: .leading) {
                 if let cue = row.cue { rangeLine(rangeParts(of: cue)) }
@@ -266,6 +268,8 @@ struct SubtitlePane: View {
             let start = row.other.map { otherDraft(of: $0)?.start ?? $0.start }
             timeCell(start, missing: row.other == nil, differs: differs(row, \.start))
                 .background(KeepsSelectionEmphasized(table: otherBox))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .deletionLines(row.other, in: model.comparedCues, deletions: model.comparedDeletions)
         }
         .width(85)
         TableColumn("End") { (row: CompareRow) in
@@ -551,6 +555,18 @@ struct SwapButtons: View {
 }
 
 private extension View {
+    /// 지운 자리의 빨간 선을 줄 사이에. 끝에서 지운 것은 마지막 줄 아래에
+    func deletionLines(_ cue: SubtitleCue?, in cues: [SubtitleCue], deletions: Deletions) -> some View {
+        let above = cue.map { deletions.before.contains($0.id) } == true
+        let below = cue.map { $0.id == cues.last?.id && deletions.atEnd.contains($0.language.uppercased()) } == true
+        let line = { (isShown: Bool, offset: CGFloat) in
+            Rectangle().fill(isShown ? Color.red : .clear).frame(height: 2).offset(y: offset)
+                .allowsHitTesting(false)
+        }
+        return overlay(alignment: .top) { line(above, -5) }
+            .overlay(alignment: .bottom) { line(below, 5) }
+    }
+
     /// 여러 줄인 행에서 칸의 내용을 위에 맞춘다
     func topAligned() -> some View {
         frame(maxHeight: .infinity, alignment: .top)

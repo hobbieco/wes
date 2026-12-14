@@ -72,6 +72,9 @@ final class AppModel {
     private(set) var modifiedCues: Set<Int> = []
     /// 저장한 것에 없던 줄
     private(set) var newCues: Set<Int> = []
+    /// 지운 줄이 있던 자리 (보는 자막, 비교 자막)
+    private(set) var deletions = Deletions()
+    private(set) var comparedDeletions = Deletions()
     var draft: CueDraft? {
         didSet { updateAutoMarker() }
     }
@@ -1479,27 +1482,31 @@ final class AppModel {
         otherSelection = nil
         modifiedCues = []
         newCues = []
+        deletions = Deletions()
         defer { reloadCompare() }
         guard let subtitle, let document else {
             cues = []
             return
         }
         cues = SubtitleCue.parse(document.source, extension: subtitle.pathExtension)
-        (modifiedCues, newCues) = changes(in: cues, of: document, extension: subtitle.pathExtension)
+        (modifiedCues, newCues, deletions) = changes(in: cues, of: document, extension: subtitle.pathExtension)
     }
 
     /// 저장한 줄과 하나씩 짝짓는다: 똑같은 것, 내용이 같은 것, 시간이 겹치는 것 순. 짝이 없으면 새 줄
     private func changes(in cues: [SubtitleCue], of document: SubtitleDocument,
-                         extension type: String) -> (modified: Set<Int>, new: Set<Int>) {
-        guard document.isEdited else { return ([], []) }
-        var saved = SubtitleCue.parse(document.saved, extension: type)
+                         extension type: String) -> (modified: Set<Int>, new: Set<Int>, deleted: Deletions) {
+        guard document.isEdited else { return ([], [], Deletions()) }
+        let original = SubtitleCue.parse(document.saved, extension: type)
+        var saved = original
         var rest = cues
+        /// 저장한 줄 번호 → 지금의 줄 번호
+        var pairs: [Int: Int] = [:]
         let match = { (isSame: (SubtitleCue, SubtitleCue) -> Bool) -> [Int] in
             var matched: [Int] = []
             rest.removeAll { cue in
                 guard let index = saved.firstIndex(where: { $0.language == cue.language && isSame($0, cue) })
                 else { return false }
-                saved.remove(at: index)
+                pairs[saved.remove(at: index).id] = cue.id
                 matched.append(cue.id)
                 return true
             }
@@ -1508,7 +1515,7 @@ final class AppModel {
         _ = match { $0.start == $1.start && $0.end == $1.end && $0.markup == $1.markup }
         let modified = Set(match { $0.markup == $1.markup }
             + match { $0.start < $1.end ?? .max && $1.start < $0.end ?? .max })
-        return (modified, Set(rest.map(\.id)))
+        return (modified, Set(rest.map(\.id)), Deletions(original, pairs: pairs))
     }
 
     func select(subtitle url: URL?) {
@@ -1607,6 +1614,7 @@ final class AppModel {
         comparedAll = []
         comparedModified = []
         comparedNew = []
+        comparedDeletions = Deletions()
         // 자막을 읽거나 고치거나 언어를 바꿀 때는 모두 여기를 지난다
         defer {
             barLanes = SubtitleLanes(visibleCues)
@@ -1617,7 +1625,7 @@ final class AppModel {
         guard let document = documents[source.url] else { return }
         let type = source.url.pathExtension
         comparedAll = SubtitleCue.parse(document.source, extension: type)
-        (comparedModified, comparedNew) = changes(in: comparedAll, of: document, extension: type)
+        (comparedModified, comparedNew, comparedDeletions) = changes(in: comparedAll, of: document, extension: type)
         comparedCues = source.language.map { name in
             comparedAll.filter { $0.language.uppercased() == name.uppercased() }
         } ?? comparedAll

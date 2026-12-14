@@ -797,3 +797,17 @@ struct ASSTests {
         #expect(swapped[0].markup == cues[1].markup && swapped[1].markup == cues[0].markup)
     }
 }
+
+@MainActor
+struct DeletionsTests {
+    /// 지운 자리는 뒤에 남은 줄 앞, 없으면 끝
+    @Test func marksWhereLinesWereDeleted() {
+        let cues = SubtitleCue.parse(
+            "00:00:01,000 --> 00:00:02,000\na\n\n00:00:03,000 --> 00:00:04,000\nb\n\n00:00:05,000 --> 00:00:06,000\nc",
+            extension: "srt")
+        #expect(Deletions(cues, pairs: [0: 0, 2: 1]).before == [1])
+        #expect(Deletions(cues, pairs: [2: 0]).before == [0])
+        #expect(Deletions(cues, pairs: [0: 0]).atEnd == [""])
+        #expect(Deletions(cues, pairs: [0: 0, 1: 1, 2: 2]) == Deletions())
+    }
+}
