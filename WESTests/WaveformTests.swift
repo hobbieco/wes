@@ -91,3 +91,25 @@ struct WaveformTests {
         #expect(playback.snapped(12, within: 1) == 12)
     }
 }
+
+@MainActor
+struct SubtitleLanesTests {
+    /// 먼저 시작한 자막이 아래, 겹치는 자막은 비어 있는 가장 아래 줄
+    @Test func stacksOverlappingCues() {
+        let cue = { (id: Int, start: Int, end: Int?) in
+            SubtitleCue(id: id, start: start, end: end, text: "", markup: "")
+        }
+        let lanes = SubtitleLanes([cue(0, 0, 9000), cue(1, 1000, 2000), cue(2, 1500, 3000), cue(3, 2000, nil)])
+        #expect((0..<4).map(lanes.lane(of:)) == [0, 1, 2, 1])
+        #expect(lanes.count == 3 && lanes.rows(maximum: 5) == 3)
+        #expect(lanes.overlaps.map(\.start) == [1000, 1500, 2000])
+        #expect(SubtitleLanes([cue(0, 0, 1000), cue(1, 1000, 2000)]).count == 1)
+        let eight = SubtitleLanes((0..<8).map { cue($0, 0, 1000) })
+        #expect(eight.rows(maximum: 5) == 5 && eight.rows(maximum: 10) == 8)
+        #expect(SubtitleLanes().rows(maximum: 5) == 2)
+        // 끄는 막대는 겹치면 위로, 풀리면 아래로
+        let pair = [cue(0, 0, 1000), cue(1, 2000, 3000)]
+        #expect(SubtitleLanes(pair).freeLane(for: 1, start: 500, end: 1500, in: pair) == 1)
+        #expect(SubtitleLanes(pair).freeLane(for: 1, start: 1000, end: 2000, in: pair) == 0)
+    }
+}

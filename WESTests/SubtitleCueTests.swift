@@ -381,13 +381,23 @@ struct SubtitleCueTests {
         #expect(times(ended) == [[1000, 3000], [3000, 5000], [7000, 9000]])
     }
 
+    /// 이웃에서 멈춘다
     @Test func limitsStopAtNeighbors() {
-        let cues = SubtitleCue.parse(
-            "00:00:01,000 --> 00:00:02,000\na\n\n00:00:03,000 --> 00:00:04,000\nb\n\n00:00:05,000 --> 00:00:06,000\nc",
-            extension: "srt")
-        let limits = cues[1].limits(in: cues)
-        #expect(limits.start == 2000...3900)
-        #expect(limits.end == 3100...5000)
+        let smi = SubtitleCue.parse(
+            "<SYNC Start=1000><P>a\n<SYNC Start=2000><P>&nbsp;\n<SYNC Start=3000><P>b\n<SYNC Start=4000><P>&nbsp;\n"
+                + "<SYNC Start=5000><P>c\n<SYNC Start=6000><P>&nbsp;",
+            extension: "smi")
+        #expect(smi[1].limits(in: smi).start == 2000...3900)
+        #expect(smi[1].limits(in: smi).end == 3100...5000)
+        let srt = SubtitleCue.parse(
+            "00:00:03,000 --> 00:00:04,000\nb\n\n00:00:01,000 --> 00:00:02,000\na", extension: "srt")
+        // 파일 순서가 달라도 시간순
+        #expect(srt.map(\.text) == ["a", "b"])
+        // SRT 는 아랫줄이면 막히고, 올리면 풀린다. SMI 는 올려도 막힌다
+        let lanes = SubtitleLanes(srt)
+        #expect(srt[1].limits(in: lanes.blockers(of: srt[1], in: srt, lifted: false)).start.lowerBound == 2000)
+        #expect(srt[1].limits(in: lanes.blockers(of: srt[1], in: srt, lifted: true)).start.lowerBound == 0)
+        #expect(SubtitleLanes(smi).blockers(of: smi[1], in: smi, lifted: true) == smi)
     }
 
     /// 편집 → 저장 → 되돌리기
@@ -760,10 +770,11 @@ struct ASSTests {
         #expect(retexted == source.replacingOccurrences(of: "{\\i1}첫째{\\i0}\\N다음", with: "가\\N\\N나"))
     }
 
-    /// 겹쳐도 옮기고 넣을 수 있다
+    /// 윗줄은 겹쳐 옮길 수 있고, 겹쳐 넣을 수 있다
     @Test func allowsOverlap() {
         let cues = cues(source)
-        #expect(cues[1].limits(in: cues).start.lowerBound == 0)
+        let lanes = SubtitleLanes(cues)
+        #expect(lanes.lane(of: cues[1].id) == 1 && lanes.blockers(of: cues[1], in: cues, lifted: false).isEmpty)
         #expect(SubtitleCue.newEnd(at: 2500, duration: 2000, in: cues) == 4500)
     }
 

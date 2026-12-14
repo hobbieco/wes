@@ -128,8 +128,8 @@ struct SubtitlePane: View {
         // 고른 줄이 화면 밖이면 보이게 한다. 점프·되돌리기는 가운데에 두고,
         // 재생 따라가기는 줄이 보이면 그대로 두고 벗어났을 때만 가운데로 옮긴다.
         // 선택과 점프를 한 번에 받아야 가장자리를 거쳐 두 번 움직이지 않는다
-        .onChange(of: Selected(id: model.selectedCue, reveals: model.revealCount)) { old, new in
-            guard let id = new.id else { return }
+        .onChange(of: Selected(id: model.selectedCue ?? model.otherSelection, reveals: model.revealCount)) { old, new in
+            guard let id = new.id.map({ rowID(of: $0) }) else { return }
             let jumped = new.reveals != old.reveals
             if !jumped, model.playback.isPlaying,
                let row = rows.firstIndex(where: { $0.id == id }), tableBox.shows(row: row) { return }

@@ -16,8 +16,9 @@ struct SubtitleCue: Equatable, Identifiable {
     /// SMI 에서 종료가 되는 SYNC. endsAtBlank 면 지우는 SYNC, 아니면 다음 자막
     var endMark: Int?
     var endsAtBlank = false
-    /// ASS·SSA 의 줄. 겹치는 것이 보통이라 겹침을 막지 않는다
     var isASS = false
+    /// 막대를 끌어 겹칠 수 있는 줄 (SRT·ASS). SMI 는 다음 자막이 앞 자막을 끝내는 형식이라 겹칠 수 없다
+    var allowsOverlap = false
 
     /// 영상 위와 SRT 에 쓰는 내용. ASS 는 태그를 옮길 수 없어 글자만
     var display: String { isASS ? text : markup }
@@ -33,7 +34,8 @@ struct SubtitleCue: Equatable, Identifiable {
         let source = source.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         var cues = switch type.lowercased() {
-        case "srt": srt(source)
+        // 겹치게 옮기면 파일 순서가 시간순이 아닐 수 있다
+        case "srt": srt(source).sorted { ($0.start, $0.startMark) < ($1.start, $1.startMark) }
         case "smi": smi(source)
         case "ass", "ssa": ass(source)
         default: [SubtitleCue]()
@@ -46,10 +48,10 @@ struct SubtitleCue: Equatable, Identifiable {
         start <= milliseconds && milliseconds < (end ?? .max)
     }
 
-    /// 시작·종료를 옮길 수 있는 범위. 같은 언어의 앞뒤 자막을 넘지 못한다.
+    /// 시작·종료를 옮길 수 있는 범위. cues 의 같은 언어 앞뒤 자막을 넘지 못한다 (막는 자막은 SubtitleLanes 가 고른다).
     /// 원래부터 겹쳐 있으면 지금 위치까지는 허용한다
     func limits(in cues: [SubtitleCue]) -> (start: ClosedRange<Int>, end: ClosedRange<Int>?) {
-        let others = isASS ? [] : cues.filter { $0.id != id && $0.language.uppercased() == language.uppercased() }
+        let others = cues.filter { $0.id != id && $0.language.uppercased() == language.uppercased() }
         let previous = others.filter { $0.start <= start }.compactMap(\.end).max() ?? 0
         let next = others.filter { $0.start > start }.map(\.start).min() ?? .max
         let lower = min(previous, start)
@@ -83,8 +85,8 @@ struct SubtitleCue: Equatable, Identifiable {
               let b = cues.first(where: { $0.startMark == second.startMark }) else { return source }
         switch type.lowercased() {
         case "srt", "ass", "ssa":
-            // 겹쳐 있는 ASS 줄은 시간을 둔다. 한 줄이 다른 줄 안에 있으면 끝이 시작보다 앞설 수 있다
-            if first.isASS, second.start < firstEnd { return result }
+            // 겹쳐 있는 줄은 시간을 둔다. 한 줄이 다른 줄 안에 있으면 끝이 시작보다 앞설 수 있다
+            if first.allowsOverlap, second.start < firstEnd { return result }
             result = retime(result, extension: type, cue: a, start: a.start, end: newEnd, in: cues)
             let moved = parse(result, extension: type)
             guard let b = moved.first(where: { $0.startMark == second.startMark }) else { return source }
@@ -229,7 +231,8 @@ struct SubtitleCue: Equatable, Identifiable {
         finish(false)
         return zip(times, texts).enumerated().map { index, pair in
             SubtitleCue(start: pair.0.start, end: pair.0.end, text: plain(pair.1),
-                        markup: pair.1.trimmingCharacters(in: .whitespacesAndNewlines), startMark: index)
+                        markup: pair.1.trimmingCharacters(in: .whitespacesAndNewlines), startMark: index,
+                        allowsOverlap: true)
         }
     }
 

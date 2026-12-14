@@ -157,6 +157,23 @@ struct DurationField: View {
     }
 }
 
+/// 겹치는 자막 막대의 최대 줄 수
+struct BarRowsField: View {
+    @Binding var rows: Int
+
+    var body: some View {
+        let range = SubtitleLanes.maximumRowsRange
+        HStack {
+            Text("Subtitle Bar Rows")
+            Spacer()
+            NumberField(title: "Maximum rows of overlapping subtitle bars",
+                        value: Binding(get: { Double(rows) }, set: { rows = Int($0.rounded()) }),
+                        range: Double(range.lowerBound)...Double(range.upperBound))
+        }
+        .help("Maximum rows of overlapping subtitle bars")
+    }
+}
+
 /// 범위를 벗어난 값은 끝값으로. Return 을 누르면 커서를 빼서 Space 가 다시 재생에 쓰이게 한다
 private struct NumberField: View {
     let title: String
@@ -188,6 +205,7 @@ struct SettingsView: View {
             SubtitleFields(subtitle: $model.defaultSettings.subtitle)
             Divider()
             WaveformField(isOn: $model.defaultSettings.showsWaveform, seconds: $model.defaultSettings.waveformSeconds)
+            BarRowsField(rows: $model.defaultSettings.barRows)
             AutoMarkerField(isOn: $model.defaultSettings.usesAutoMarker, lead: $model.defaultSettings.markerLead)
             DurationField(seconds: $model.defaultSettings.newDuration)
         }

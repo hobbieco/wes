@@ -76,6 +76,8 @@ struct TimeBar: View {
             gap
             autoMarker
             gap
+            overlapNavigator
+            gap
             audioMenu
         }
         .frame(height: UIMetrics.timeBarHeight)
@@ -117,6 +119,31 @@ struct TimeBar: View {
 
     private func go(to marker: Double?) {
         if let marker { model.playback.seek(to: marker) }
+    }
+
+    /// 겹치는 곳으로 이동. 가운데는 지금 동시에 떠 있는 자막 수. 겹침이 없는 자막이면 비활성
+    private var overlapNavigator: some View {
+        TimelineView(.animation(paused: !model.playback.isPlaying)) { _ in
+            let time = Int((model.playback.position * 1000).rounded())
+            HStack(spacing: 4) {
+                overlapButton("Previous Overlap", "chevron.left", forward: false, time: time)
+                Text("\(model.overlapCount(at: time))")
+                    .font(.callout.monospacedDigit())
+                    .frame(minWidth: 18)
+                    .help("Subtitles shown at the current time")
+                overlapButton("Next Overlap", "chevron.right", forward: true, time: time)
+            }
+        }
+        .fixedSize()
+        .disabled(model.overlapTargets.isEmpty)
+    }
+
+    private func overlapButton(_ title: String, _ symbol: String, forward: Bool, time: Int) -> some View {
+        Button(title, systemImage: symbol) { model.jumpToOverlap(forward: forward) }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .disabled(model.overlap(from: time, forward: forward) == nil)
+            .help(title)
     }
 
     /// 오디오 트랙. 고를 것이 없으면 비활성

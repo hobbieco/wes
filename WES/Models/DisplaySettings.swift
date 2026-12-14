@@ -22,6 +22,8 @@ struct DisplaySettings: Equatable {
     /// 파형에 보이는 길이(초)
     var waveformSeconds = 10
     static let waveformRanges = [10, 20, 30, 45, 60, 90, 120]
+    /// 겹치는 자막 막대를 쌓아 보여주는 최대 줄 수
+    var barRows = 5
     /// 선택한 자막의 시작보다 markerLead 초 앞에 마커를 둔다
     var usesAutoMarker = false
     var markerLead = 1
@@ -36,6 +38,7 @@ struct DisplaySettings: Equatable {
         speed = defaults.object(forKey: "videoSpeed") as? Double ?? speed
         showsWaveform = defaults.object(forKey: "showsWaveform") as? Bool ?? showsWaveform
         waveformSeconds = defaults.object(forKey: "waveformSeconds") as? Int ?? waveformSeconds
+        barRows = defaults.object(forKey: "subtitleBarRows") as? Int ?? barRows
         usesAutoMarker = defaults.object(forKey: "autoMarker") as? Bool ?? usesAutoMarker
         markerLead = defaults.object(forKey: "markerLead") as? Int ?? markerLead
         newDuration = defaults.object(forKey: "newDuration") as? Int ?? newDuration
@@ -54,7 +57,7 @@ struct DisplaySettings: Equatable {
 
     func save(to defaults: UserDefaults) {
         let values: [String: Any] = [
-            "videoSize": videoSize, "videoSpeed": speed, "showsWaveform": showsWaveform, "waveformSeconds": waveformSeconds, "autoMarker": usesAutoMarker, "markerLead": markerLead, "newDuration": newDuration,
+            "videoSize": videoSize, "videoSpeed": speed, "showsWaveform": showsWaveform, "waveformSeconds": waveformSeconds, "subtitleBarRows": barRows, "autoMarker": usesAutoMarker, "markerLead": markerLead, "newDuration": newDuration,
             "subtitleFont": subtitle.family, "subtitleSize": subtitle.size, "subtitleColor": subtitle.color,
             "subtitleBorderStyle": subtitle.borderStyle.rawValue, "subtitleBorder": subtitle.border,
             "subtitleBorderColor": subtitle.borderColor, "subtitleShadow": subtitle.shadow,

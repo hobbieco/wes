@@ -75,7 +75,7 @@ extension SubtitleCue {
         dialogues(source).enumerated().map { index, dialogue in
             let markup = dialogue.text.replacingOccurrences(of: "\\N", with: "\n")
             return SubtitleCue(start: assTime(dialogue.start), end: assTime(dialogue.end), text: assPlain(markup),
-                               markup: markup, startMark: index, isASS: true)
+                               markup: markup, startMark: index, isASS: true, allowsOverlap: true)
         }
         .sorted { ($0.start, $0.startMark) < ($1.start, $1.startMark) }
     }

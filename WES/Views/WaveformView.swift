@@ -1,8 +1,14 @@
 import SwiftUI
 
-/// 영상 아래 파형(기본 10초). 재생선은 가운데 고정. 위 자막 막대(비교 중이면 두 줄), 마커 줄, L, R
+/// 영상 아래 파형(기본 10초). 재생선은 가운데 고정. 위 자막 막대(비교 중이면 두 영역, 겹침만큼 여러 줄), 마커 줄, L, R
 struct WaveformView: View {
     @Environment(AppModel.self) private var model
+    /// 막대 영역마다 아래로 숨은 줄 수 (보는 자막, 비교 자막)
+    @State private var scrolled = [0, 0]
+    /// 막대 영역마다 지금 자막을 보는 동안 가장 높았던 줄 수. 겹침을 고쳐도 높이를 줄이지 않는다
+    @State private var tallest = [HeldRows(), HeldRows()]
+    /// 한 줄에 못 미친 트랙패드 스크롤
+    @State private var scrollRest: CGFloat = 0
     @AppStorage(SubtitleListPosition.key) private var listPosition = SubtitleListPosition.bottom
     @AppStorage(EditorLayout.showsVideoKey) private var showsVideo = true
     @AppStorage("showsVideoPanel") private var showsPanel = true
@@ -27,10 +33,19 @@ struct WaveformView: View {
         let grip: Grip
         /// 비교 자막의 막대인지
         let isOther: Bool
-        /// start·end 는 시간, body 는 이동량의 범위
+        /// start·end 는 시간, body 는 이동량의 범위. liftedRange 는 위로 끌어 올렸을 때
         let range: ClosedRange<Int>
+        let liftedRange: ClosedRange<Int>
+        var lifted = false
         var start: Int
         var end: Int?
+    }
+
+    private struct HeldRows: Equatable {
+        /// 탭과 자막. 바뀌면 다시 잡는다
+        var video: URL?
+        var source: CompareSource?
+        var rows = 1
     }
 
     /// 방금 읽은 파형이 나타나는 중. 멈춰 있어도 그동안은 다시 그린다
@@ -45,15 +60,33 @@ struct WaveformView: View {
     private static let flagWidth: CGFloat = 9
     /// 마커가 재생선에 붙는 거리
     private static let snapDistance: CGFloat = 8
+    /// 윗줄로 올린 것으로 보는 최소 이동. 아랫줄 위쪽 끝을 잡았을 때 조금 흔들려도 올라가지 않게
+    private static let liftDistance: CGFloat = 4
     /// 이보다 적게 움직이면 클릭
     private static let dragThreshold: CGFloat = 4
 
     private var isComparing: Bool {
         EditorLayout(model, position: listPosition, showsVideo: showsVideo, showsPanel: showsPanel).isComparing
     }
-    /// 위에서부터 막대 줄마다 비교 자막인지. 위는 표의 왼쪽, 아래는 오른쪽(비교)
-    private var lanes: [Bool] { isComparing ? [false, true] : [false] }
-    private var barsHeight: CGFloat { Self.barHeight * CGFloat(lanes.count) }
+    /// 위에서부터 막대 영역마다 비교 자막인지. 위는 표의 왼쪽, 아래는 오른쪽(비교)
+    private var areas: [Bool] { isComparing ? [false, true] : [false] }
+    private func barLanes(_ isOther: Bool) -> SubtitleLanes { isOther ? model.comparedBarLanes : model.barLanes }
+    private func heldRows(_ isOther: Bool) -> HeldRows {
+        var held = HeldRows(video: model.video, source: isOther ? model.compareSource : model.currentSource,
+                            rows: barLanes(isOther).rows(maximum: model.display.barRows))
+        let before = tallest[isOther ? 1 : 0]
+        if before.video == held.video, before.source == held.source { held.rows = max(held.rows, min(before.rows, model.display.barRows)) }
+        return held
+    }
+    /// 비교 중에는 두 영역이 높은 쪽에 맞춘다
+    private var rows: Int { areas.map { heldRows($0).rows }.max() ?? 1 }
+    /// 아래로 숨은 줄 수
+    private func offset(_ isOther: Bool) -> Int {
+        max(min(scrolled[isOther ? 1 : 0], barLanes(isOther).count - rows), 0)
+    }
+    private var areaHeight: CGFloat { Self.barHeight * CGFloat(rows) }
+    private func areaTop(_ isOther: Bool) -> CGFloat { isOther ? areaHeight : 0 }
+    private var barsHeight: CGFloat { areaHeight * CGFloat(areas.count) }
     /// 마커 줄은 자막 막대 아래, 파형 바로 위
     private var markerTop: CGFloat { barsHeight }
     private func isMarkerRow(_ point: CGPoint) -> Bool {
@@ -76,7 +109,10 @@ struct WaveformView: View {
             // 재생 중에 매 프레임 다시 만들지 않도록 TimelineView 밖에 붙인다
             .contentShape(Rectangle())
             .gesture(gesture(width: geometry.size.width))
-            .overlay { RightClickArea { placeMarker(at: $0, isEnd: true, width: geometry.size.width) } }
+            .overlay {
+                PointerArea(rightClick: { placeMarker(at: $0, isEnd: true, width: geometry.size.width) },
+                            scroll: scrollBars)
+            }
             .onContinuousHover { phase in
                 if case .active(let point) = phase,
                    flag(at: point, position: model.playback.position, width: geometry.size.width) != nil {
@@ -96,8 +132,58 @@ struct WaveformView: View {
                 (hit.grip == .body ? NSCursor.openHand : .resizeLeftRight).set()
             }
         }
+        .onChange(of: heldRows(false), initial: true) { tallest[0] = heldRows(false) }
+        .onChange(of: heldRows(true), initial: true) { tallest[1] = heldRows(true) }
+        // 선택한 줄은 안 보일 때만 스크롤해서 보여준다
+        .onChange(of: selectedLane(false), initial: true) { reveal(false) }
+        .onChange(of: selectedLane(true), initial: true) { reveal(true) }
+        .onChange(of: model.subtitle) { scrolled = [0, 0] }
         .frame(height: center + Self.waveHeight)
-        .help("Click the waveform for the start marker, right-click for the end marker. Drag a flag to move it, click it to remove. Drag the waveform to scroll. While paused, drag the green range to move it or click it to clear it, drag a subtitle bar or its ends.")
+        .help("Click the waveform for the start marker, right-click for the end marker. Drag a flag to move it, click it to remove. Drag the waveform to scroll. While paused, drag the green range to move it or click it to clear it, drag a subtitle bar or its ends (drag upward to overlap neighbors).")
+    }
+
+    private func selected(_ isOther: Bool) -> SubtitleCue.ID? {
+        isOther ? model.selectedOtherCue : model.selectedCue
+    }
+
+    /// 바뀌면 보여줄 곳이 달라지는 값: 선택, 그 줄의 자리, 보이는 줄 수
+    private func selectedLane(_ isOther: Bool) -> [Int] {
+        guard areas.contains(isOther), let id = selected(isOther) else { return [] }
+        return [id, barLanes(isOther).lane(of: id), rows]
+    }
+
+    private func reveal(_ isOther: Bool) {
+        guard drag == nil, areas.contains(isOther), let id = selected(isOther) else { return }
+        let lane = barLanes(isOther).lane(of: id)
+        scrolled[isOther ? 1 : 0] = min(max(offset(isOther), lane - rows + 1), lane)
+    }
+
+    /// 막대 영역 위의 휠·트랙패드. 영역마다 따로 움직이고, 막대를 끄는 중에는 두지 않는다
+    private func scrollBars(at point: CGPoint, delta: CGFloat, isPrecise: Bool) -> Bool {
+        guard isBarArea(point) else { return false }
+        let isOther = isOtherArea(point)
+        let hidden = barLanes(isOther).count - rows
+        guard hidden > 0, drag == nil else { return false }
+        var steps = 0
+        if isPrecise {
+            scrollRest += delta
+            steps = Int(scrollRest / Self.barHeight)
+            scrollRest -= CGFloat(steps) * Self.barHeight
+        } else if delta != 0 {
+            steps = delta > 0 ? 1 : -1
+        }
+        // 내용을 아래로 밀면 위의 줄이 보인다
+        scrolled[isOther ? 1 : 0] = min(max(offset(isOther) + steps, 0), hidden)
+        return true
+    }
+
+    /// 누른 곳의 줄에 있는 자막
+    private func cues(at point: CGPoint) -> [SubtitleCue] {
+        let isOther = isOtherArea(point)
+        let cues = isOther ? model.comparedCues : model.visibleCues
+        let row = Int((point.y - areaTop(isOther)) / Self.barHeight)
+        let lane = offset(isOther) + rows - 1 - row
+        return cues.filter { barLanes(isOther).lane(of: $0.id) == lane }
     }
 
     private var canPan: Bool { model.playback.hasItem }
@@ -172,14 +258,15 @@ struct WaveformView: View {
         ]
         let span = model.playback.targetSpan
         let duration = model.playback.duration
-        let lanes = lanes.map { isOther in
+        let areas = areas.map { isOther in
             (isOther: isOther, cues: isOther ? model.comparedCues : model.visibleCues,
-             selected: isOther ? model.selectedOtherCue : model.selectedCue)
+             selected: selected(isOther), lanes: barLanes(isOther), rows: rows,
+             offset: offset(isOther), top: areaTop(isOther), height: areaHeight)
         }
         let markerTop = markerTop
         let barsHeight = barsHeight
         // 영상 밖의 막대 줄에 쓰는 이름. 드롭다운의 표기와 같다
-        let names = lanes.map { (($0.isOther ? model.compareSource : model.currentSource)?.title) ?? "" }
+        let names = areas.map { (($0.isOther ? model.compareSource : model.currentSource)?.title) ?? "" }
         let middle = center
         let unread = model.display.showsWaveform ? model.playback.unreadWaveform(at: position) : []
         let now = CACurrentMediaTime()
@@ -237,8 +324,11 @@ struct WaveformView: View {
             let begin = model.playback.hasItem ? max(x(0, position: position, width: size.width), 0) : 0
             let finish = model.playback.hasItem && duration > 0
                 ? min(x(duration, position: position, width: size.width), size.width) : size.width
-            context.fill(Path(CGRect(x: begin, y: 0, width: max(finish - begin, 0), height: barsHeight)),
-                         with: .color(.secondary.opacity(0.1)))
+            // 비교 자막의 영역은 진하게 해서 구분한다
+            for area in areas {
+                context.fill(Path(CGRect(x: begin, y: area.top, width: max(finish - begin, 0), height: area.height)),
+                             with: .color(.secondary.opacity(area.isOther ? 0.2 : 0.1)))
+            }
             for (left, right) in [(0, begin), (finish, size.width)] where right > left {
                 for (from, to) in [(0, markerTop), (markerTop + top, size.height)] {
                     context.fill(Path(CGRect(x: left, y: from, width: right - left, height: to - from)),
@@ -246,9 +336,9 @@ struct WaveformView: View {
                 }
             }
             if model.playback.hasItem {
-                for (lane, name) in names.enumerated() where !name.isEmpty {
+                for (area, name) in zip(areas, names) where !name.isEmpty {
                     let text = context.resolve(Text(name).font(.callout).foregroundStyle(.secondary))
-                    let y = Self.barHeight * (CGFloat(lane) + 0.5)
+                    let y = area.top + area.height / 2
                     context.draw(text, at: CGPoint(x: x(0, position: position, width: size.width) - 6, y: y),
                                  anchor: .trailing)
                     if duration > 0 {
@@ -260,22 +350,48 @@ struct WaveformView: View {
             // 마커 줄과의 경계
             context.fill(Path(CGRect(x: begin, y: markerTop - 1, width: max(finish - begin, 0), height: 1)),
                          with: .color(.secondary.opacity(0.3)))
-            for (lane, (isOther, cues, selected)) in lanes.enumerated() {
-                let laneTop = Self.barHeight * CGFloat(lane)
+            for area in areas {
+                // 지금 보이는 시간에 위·아래로 숨은 막대가 있는지
+                var hidden = (above: false, below: false)
+                // 끄는 막대는 맨 위에 그린다
+                let dragged = drag.flatMap { $0.isOther == area.isOther ? $0 : nil }
+                let cues = dragged.map { drag in
+                    area.cues.filter { $0.id != drag.cue.id } + area.cues.filter { $0.id == drag.cue.id }
+                } ?? area.cues
                 for cue in cues {
-                    let (start, end) = shown(cue, isOther: isOther)
+                    let (start, end) = shown(cue, isOther: area.isOther)
                     let left = x(Double(start) / 1000, position: position, width: size.width)
                     let right = end.map { x(Double($0) / 1000, position: position, width: size.width) } ?? size.width
                     guard right > 0, left < size.width else { continue }
-                    let bar = CGRect(x: left, y: laneTop + 1, width: max(right - left - 1, 1), height: Self.barHeight - 2)
+                    var row = area.lanes.lane(of: cue.id) - area.offset
+                    // 끌어서 겹치면 끄는 막대만 위의 빈 줄로. 보이는 줄을 넘지 않는다
+                    if let dragged, dragged.cue.id == cue.id, dragged.lifted || (start, end) != (cue.start, cue.end) {
+                        let free = area.lanes.freeLane(for: cue.id, start: start, end: end, in: area.cues)
+                        let lane = dragged.lifted ? max(free, 1) : free
+                        row = min(max(lane - area.offset, 0), area.rows - 1)
+                    }
+                    guard (0..<area.rows).contains(row) else {
+                        if row < 0 { hidden.below = true } else { hidden.above = true }
+                        continue
+                    }
+                    let y = area.top + Self.barHeight * CGFloat(area.rows - 1 - row)
+                    let bar = CGRect(x: left, y: y + 1, width: max(right - left - 1, 1), height: Self.barHeight - 2)
                     let shape = Path(roundedRect: bar, cornerRadius: 3)
-                    let color = (isOther ? model.state(ofOther: cue) : model.state(of: cue)).color
-                    if cue.id == selected {
+                    let color = (area.isOther ? model.state(ofOther: cue) : model.state(of: cue)).color
+                    if cue.id == area.selected {
                         context.fill(shape, with: .color(color))
                         context.stroke(shape, with: .color(.primary), lineWidth: 2)
                     } else {
                         context.fill(shape, with: .color(color.opacity(0.5)))
                     }
+                }
+                for (isShown, symbol, y) in [(hidden.above, "chevron.up", area.top + Self.barHeight / 2),
+                                             (hidden.below, "chevron.down",
+                                              area.top + area.height - Self.barHeight / 2)] where isShown {
+                    context.fill(Path(ellipseIn: CGRect(x: 2, y: y - 7, width: 14, height: 14)),
+                                 with: .color(Color(nsColor: .windowBackgroundColor)))
+                    context.draw(Text(Image(systemName: symbol)).font(.system(size: 9, weight: .bold)),
+                                 at: CGPoint(x: 9, y: y))
                 }
             }
             // 재생선은 전체 높이. 마커 줄에서는 깃발 밑에 깔리게 먼저 긋는다
@@ -343,7 +459,7 @@ struct WaveformView: View {
     private func grip(at point: CGPoint, position: Double, width: CGFloat) -> (cue: SubtitleCue, grip: Grip)? {
         guard !model.playback.isPlaying, isBarArea(point) else { return nil }
         let at = { (time: Int) in x(Double(time) / 1000, position: position, width: width) }
-        let cues = isOtherLane(point) ? model.comparedCues : model.visibleCues
+        let cues = cues(at: point)
         if let cue = cues.last(where: { point.x >= at($0.start) && point.x < ($0.end.map(at) ?? width) }) {
             let left = at(cue.start)
             let third = ((cue.end.map(at) ?? width) - left) / 3
@@ -412,31 +528,40 @@ struct WaveformView: View {
                 }
                 guard isBarArea(value.startLocation) else { return }
                 let hit = grip(at: value.startLocation, position: position, width: width)
-                let isOther = isOtherLane(value.startLocation)
+                let isOther = isOtherArea(value.startLocation)
                 // 막대를 누르면 선택, 빈 곳을 누르면 해제
                 if value.translation == .zero {
                     let at = Int((time(value.startLocation.x, position: position, width: width) * 1000).rounded())
-                    let cues = isOther ? model.comparedCues : model.visibleCues
-                    select((hit?.cue ?? cues.last { $0.contains(at) })?.id, isOther: isOther)
+                    let cues = cues(at: value.startLocation)
+                    model.selectBar((hit?.cue ?? cues.last { $0.contains(at) })?.id, isOther: isOther)
                 }
                 if drag == nil, let hit {
                     let all = isOther ? model.comparedAll : model.cues
-                    let limits = hit.cue.limits(in: all)
-                    let range: ClosedRange<Int>? = switch hit.grip {
-                    case .start: limits.start
-                    case .end: limits.end
-                    case .body: hit.cue.moveRange(in: all)
+                    let lanes = barLanes(isOther)
+                    let range = { (lifted: Bool) -> ClosedRange<Int>? in
+                        let blockers = lanes.blockers(of: hit.cue, in: all, lifted: lifted)
+                        let limits = hit.cue.limits(in: blockers)
+                        return switch hit.grip {
+                        case .start: limits.start
+                        case .end: limits.end
+                        case .body: hit.cue.moveRange(in: blockers)
+                        }
                     }
-                    if let range {
-                        drag = Drag(cue: hit.cue, grip: hit.grip, isOther: isOther, range: range,
-                                    start: hit.cue.start, end: hit.cue.end)
+                    if let locked = range(false), let lifted = range(true) {
+                        drag = Drag(cue: hit.cue, grip: hit.grip, isOther: isOther, range: locked,
+                                    liftedRange: lifted, start: hit.cue.start, end: hit.cue.end)
                         // 누르는 순간부터 표가 그 줄을 보여준다
                         model.draft = CueDraft(id: draftID(hit.cue, isOther), start: hit.cue.start, end: hit.cue.end)
                     }
                 }
-                guard var changed = drag, abs(value.translation.width) > 0 else { return }
+                guard var changed = drag, value.translation != .zero else { return }
+                // 포인터가 아랫줄보다 위에 있는 동안만 올린 것이다. 내려오면 다시 이웃에 막힌다
+                let bottomRow = areaTop(changed.isOther) + areaHeight - Self.barHeight
+                changed.lifted = changed.cue.allowsOverlap && value.location.y < bottomRow
+                    && -value.translation.height > Self.liftDistance
                 let moved = Int((value.translation.width / width * seconds * 1000).rounded())
-                let clamp = { (value: Int) in min(max(value, changed.range.lowerBound), changed.range.upperBound) }
+                let range = changed.lifted ? changed.liftedRange : changed.range
+                let clamp = { (value: Int) in min(max(value, range.lowerBound), range.upperBound) }
                 switch changed.grip {
                 case .start: changed.start = clamp(changed.cue.start + moved)
                 case .end: changed.end = changed.cue.end.map { clamp($0 + moved) }
@@ -497,9 +622,8 @@ struct WaveformView: View {
         (0..<barsHeight).contains(point.y)
     }
 
-    private func isOtherLane(_ point: CGPoint) -> Bool {
-        let lane = Int(point.y / Self.barHeight)
-        return lanes.indices.contains(lane) && lanes[lane]
+    private func isOtherArea(_ point: CGPoint) -> Bool {
+        isComparing && point.y >= areaTop(true)
     }
 
     /// 표가 끄는 중인 줄을 알아보는 번호
@@ -507,46 +631,45 @@ struct WaveformView: View {
         isOther ? CompareRow.otherOnlyID + cue.id : cue.id
     }
 
-    /// 비교 자막의 줄은 짝이 있으면 그 행을, 없으면 혼자인 행을 선택한다
-    private func select(_ id: Int?, isOther: Bool) {
-        guard isOther else {
-            model.selectedCue = id
-            if id == nil { model.otherSelection = nil }
-            return
-        }
-        let row = id.flatMap { id in
-            CompareRow.pair(model.tableCues, model.comparedCues).first { $0.other?.id == id }
-        }
-        model.selectedCue = row?.cue?.id
-        model.otherSelection = row?.cue == nil ? row?.id : nil
-    }
-
     private func isDragging(_ value: DragGesture.Value) -> Bool {
         abs(value.translation.width) > Self.dragThreshold
     }
 }
 
-/// SwiftUI 에는 오른쪽 클릭한 위치를 알려주는 것이 없다. 오른쪽 클릭만 받고 나머지는 아래로 넘긴다
-private struct RightClickArea: NSViewRepresentable {
-    let click: (CGPoint) -> Void
+/// SwiftUI 에는 오른쪽 클릭한 위치와 휠을 알려주는 것이 없다. 그 둘만 받고 나머지는 아래로 넘긴다
+private struct PointerArea: NSViewRepresentable {
+    let rightClick: (CGPoint) -> Void
+    /// 쓰지 않았으면 false
+    let scroll: (_ point: CGPoint, _ delta: CGFloat, _ isPrecise: Bool) -> Bool
 
     func makeNSView(context: Context) -> Area { Area() }
 
     func updateNSView(_ view: Area, context: Context) {
-        view.click = click
+        view.rightClick = rightClick
+        view.scroll = scroll
     }
 
     final class Area: NSView {
-        var click: (CGPoint) -> Void = { _ in }
+        var rightClick: (CGPoint) -> Void = { _ in }
+        var scroll: (CGPoint, CGFloat, Bool) -> Bool = { _, _, _ in false }
 
         override var isFlipped: Bool { true }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
-            NSApp.currentEvent?.type == .rightMouseDown ? super.hitTest(point) : nil
+            switch NSApp.currentEvent?.type {
+            case .rightMouseDown, .scrollWheel: super.hitTest(point)
+            default: nil
+            }
         }
 
         override func rightMouseDown(with event: NSEvent) {
-            click(convert(event.locationInWindow, from: nil))
+            rightClick(convert(event.locationInWindow, from: nil))
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            if !scroll(convert(event.locationInWindow, from: nil), event.scrollingDeltaY, event.hasPreciseScrollingDeltas) {
+                super.scrollWheel(with: event)
+            }
         }
     }
 }

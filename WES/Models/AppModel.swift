@@ -56,6 +56,9 @@ final class AppModel {
     }
     /// 탭의 자막 목록(SMI 는 언어별). 양쪽 드롭다운이 같이 쓴다
     private(set) var subtitleChoices: [CompareSource] = []
+    /// 자막 바의 줄 배치 (보는 자막, 비교 자막)
+    private(set) var barLanes = SubtitleLanes()
+    private(set) var comparedBarLanes = SubtitleLanes()
     /// 비교 중이면 비교 자막의 줄. All 은 모든 언어
     private(set) var comparedCues: [SubtitleCue] = []
     private(set) var comparedAll: [SubtitleCue] = []
@@ -147,6 +150,7 @@ final class AppModel {
             if defaultSettings.waveformSeconds != oldValue.waveformSeconds {
                 display.waveformSeconds = defaultSettings.waveformSeconds
             }
+            if defaultSettings.barRows != oldValue.barRows { display.barRows = defaultSettings.barRows }
             if defaultSettings.usesAutoMarker != oldValue.usesAutoMarker {
                 display.usesAutoMarker = defaultSettings.usesAutoMarker
             }
@@ -975,6 +979,63 @@ final class AppModel {
         playback.seek(to: Double(cue.start) / 1000)
     }
 
+    /// time 에 동시에 떠 있는 자막 수. 비교 중이면 많은 쪽. 선택과 같이 시작 직전도 그 자막으로 본다
+    func overlapCount(at time: Int) -> Int {
+        let time = time + Self.followSlack
+        let count = { (cues: [SubtitleCue]) in cues.count { $0.start <= time && time < ($0.end ?? .max) } }
+        return max(count(visibleCues), isComparing ? count(comparedCues) : 0)
+    }
+
+    /// 겹침 이동의 대상. 비교 중이면 두 자막을 시간순으로 합치고, 같은 시간이면 보는 자막이 앞
+    var overlapTargets: [(start: Int, id: SubtitleCue.ID, isOther: Bool)] {
+        let targets = { (lanes: SubtitleLanes, isOther: Bool) in
+            lanes.overlaps.map { (start: $0.start, id: $0.id, isOther: isOther) }
+        }
+        guard isComparing else { return targets(barLanes, false) }
+        return (targets(barLanes, false) + targets(comparedBarLanes, true))
+            .sorted { ($0.start, $0.isOther ? 1 : 0) < ($1.start, $1.isOther ? 1 : 0) }
+    }
+
+    /// time 의 앞·뒤에서 가장 가까운 겹침. 재생 중의 앞으로는 방금 지난 곳을 건너뛴다
+    func overlap(from time: Int, forward: Bool) -> (start: Int, id: SubtitleCue.ID, isOther: Bool)? {
+        guard editingCue == nil else { return nil }
+        let targets = overlapTargets
+        if forward { return targets.first { $0.start > time + Self.followSlack } }
+        let slack = playback.isPlaying ? 1000 : Self.followSlack
+        guard let last = targets.last(where: { $0.start < time - slack }) else { return nil }
+        return targets.first { $0.start == last.start }
+    }
+
+    /// 겹침이 시작하는 곳으로 가서 그 줄을 선택한다
+    func jumpToOverlap(forward: Bool) {
+        let time = Int((playback.position * 1000).rounded())
+        guard let target = overlap(from: time, forward: forward) else { return }
+        if target.isOther {
+            selectBar(target.id, isOther: true)
+            otherTime = target.start
+        } else {
+            selectedCue = target.id
+        }
+        // 옮긴 위치를 따라 다른 줄로 넘어가지 않게
+        followedTime = target.start
+        if playback.hasItem { playback.seek(to: Double(target.start) / 1000) }
+        revealCount += 1
+    }
+
+    /// 위치를 옮기지 않고 고른다. 비교 자막의 줄은 짝이 있으면 그 행을, 없으면 혼자인 행을 선택한다
+    func selectBar(_ id: SubtitleCue.ID?, isOther: Bool) {
+        guard isOther else {
+            selectedCue = id
+            if id == nil { otherSelection = nil }
+            return
+        }
+        let row = id.flatMap { id in
+            CompareRow.pair(tableCues, comparedCues).first { $0.other?.id == id }
+        }
+        selectedCue = row?.cue?.id
+        otherSelection = row?.cue == nil ? row?.id : nil
+    }
+
     /// 선택한 줄(없으면 재생 위치)의 시작에서 minutes 분 이상 떨어진 가장 가까운 줄로.
     /// 그만큼 남지 않았으면 첫 줄·마지막 줄
     func jump(minutes: Int, forward: Bool) {
@@ -1546,6 +1607,11 @@ final class AppModel {
         comparedAll = []
         comparedModified = []
         comparedNew = []
+        // 자막을 읽거나 고치거나 언어를 바꿀 때는 모두 여기를 지난다
+        defer {
+            barLanes = SubtitleLanes(visibleCues)
+            comparedBarLanes = SubtitleLanes(comparedCues)
+        }
         guard isComparing, let source = compareSource else { return }
         if source.url != subtitle { load(document: source.url) }
         guard let document = documents[source.url] else { return }
