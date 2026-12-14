@@ -15,7 +15,7 @@ struct FileItem: Identifiable, Hashable {
 struct MediaFolder {
     static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
     static let convertibleExtensions: Set<String> = ["mkv"]
-    static let subtitleExtensions: Set<String> = ["srt", "smi"]
+    static let subtitleExtensions: Set<String> = ["srt", "smi", "ass", "ssa"]
 
     var items: [FileItem] = []
     var videos: [URL] = []

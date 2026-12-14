@@ -102,7 +102,8 @@ struct SubtitleOverlay: View {
             TimelineView(.animation(paused: !model.playback.isPlaying)) { _ in
                 let time = Int((model.playback.position * 1000).rounded())
                 let cues = compared ? model.comparedCues : model.visibleCues
-                let markup = cues.filter { $0.contains(time) && !$0.isBlank }.map(\.markup).joined(separator: "\n")
+                let markup = cues.filter { $0.contains(time) && !$0.display.isEmpty }.map(\.display)
+                    .joined(separator: "\n")
                 let cell = geometry.size
                 let picture = scaled
                     ?? model.playback.videoSize.map { VideoSize.fitted($0, in: cell) } ?? cell

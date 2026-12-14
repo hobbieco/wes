@@ -726,3 +726,63 @@ struct AdjustSpeedTests {
         #expect(seconds < 2, "\(seconds)")
     }
 }
+
+@MainActor
+struct ASSTests {
+    private let source = """
+    [Script Info]
+    ScriptType: v4.00+
+
+    [Events]
+    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+    Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,둘째, 쉼표
+    Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,메모
+    Dialogue: 0,0:00:01.00,0:00:09.00,Sign,,0,0,0,,{\\pos(1,2)}간판
+    Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\\i1}첫째{\\i0}\\N다음
+
+    """.replacingOccurrences(of: "\n", with: "\r\n")
+
+    private func cues(_ source: String) -> [SubtitleCue] { SubtitleCue.parse(source, extension: "ass") }
+
+    @Test func readsDialogueByStartTime() {
+        let cues = cues(source)
+        #expect(cues.map(\.start) == [1000, 2000, 5000])
+        #expect(cues.map(\.text) == ["간판", "첫째\n다음", "둘째, 쉼표"])
+        #expect(cues[1].markup == "{\\i1}첫째{\\i0}\n다음")
+    }
+
+    /// 고친 칸만 바꾼다
+    @Test func editsOnlyTheField() {
+        let cue = cues(source)[1]
+        let retimed = SubtitleCue.retime(source, extension: "ass", cue: cue, start: 2004, end: 4126, in: cues(source))
+        #expect(retimed == source.replacingOccurrences(of: "0:00:02.00,0:00:03.00", with: "0:00:02.00,0:00:04.13"))
+        let retexted = SubtitleCue.retext(source, extension: "ass", cue: cue, text: "가\n\n나")
+        #expect(retexted == source.replacingOccurrences(of: "{\\i1}첫째{\\i0}\\N다음", with: "가\\N\\N나"))
+    }
+
+    /// 겹쳐도 옮기고 넣을 수 있다
+    @Test func allowsOverlap() {
+        let cues = cues(source)
+        #expect(cues[1].limits(in: cues).start.lowerBound == 0)
+        #expect(SubtitleCue.newEnd(at: 2500, duration: 2000, in: cues) == 4500)
+    }
+
+    @Test func insertsDeletesAndMerges() {
+        let added = SubtitleCue.insert(source, extension: "ass", start: 3000, end: 4000, text: "새 줄", language: "")
+        #expect(added.contains("Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,새 줄\r\n"))
+        #expect(cues(added).count == 4)
+        let new = cues(added).first { $0.start == 3000 }!
+        #expect(SubtitleCue.delete(added, extension: "ass", cue: new) == source)
+        let merged = SubtitleCue.merge(source, extension: "ass", first: cues(source)[1], second: cues(source)[2])
+        #expect(cues(merged).map(\.end) == [9000, 6000])
+        #expect(cues(merged)[1].markup == "{\\i1}첫째{\\i0}\n다음\n둘째, 쉼표")
+    }
+
+    /// 겹친 줄은 글자만 바꾼다
+    @Test func swapsOnlyTextWhenOverlapping() {
+        let cues = cues(source)
+        let swapped = self.cues(SubtitleCue.swap(source, extension: "ass", first: cues[0], second: cues[1]))
+        #expect(swapped.map(\.start) == [1000, 2000, 5000])
+        #expect(swapped[0].markup == cues[1].markup && swapped[1].markup == cues[0].markup)
+    }
+}

@@ -5,6 +5,7 @@ extension SubtitleCue {
     /// time 에서 시작하는 새 줄의 종료. 그 시간에 자막이 있거나 다음 자막이 너무 가까우면 nil.
     /// 끝이 없는 SMI 마지막 줄은 새 줄이 끝내므로 막지 않는다
     static func newEnd(at time: Int, duration: Int, in cues: [SubtitleCue]) -> Int? {
+        if cues.first?.isASS == true { return time + duration }
         guard !cues.contains(where: { $0.end != nil && $0.contains(time) }) else { return nil }
         let next = cues.map(\.start).filter { $0 >= time }.min() ?? .max
         let end = min(time + duration, next)
@@ -13,6 +14,10 @@ extension SubtitleCue {
 
     /// time 에서 끝나는 새 줄의 시작. 앞 자막 끝까지만 앞으로 간다
     static func newStart(endingAt time: Int, duration: Int, in cues: [SubtitleCue]) -> Int? {
+        if cues.first?.isASS == true {
+            let start = max(time - duration, 0)
+            return time - start >= minimumDuration ? start : nil
+        }
         guard !cues.contains(where: { cue in cue.start < time && (cue.end.map { time < $0 } ?? false) })
         else { return nil }
         // 끝이 없는 줄은 최소 길이만 남긴다
@@ -28,6 +33,7 @@ extension SubtitleCue {
         case "srt": return insertSRT(source, start: start, end: end, text: text, newline: newline)
         case "smi":
             return insertSMI(source, start: start, end: end, text: text, language: language, newline: newline)
+        case "ass", "ssa": return insertASS(source, start: start, end: end, text: text)
         default: return source
         }
     }
@@ -47,6 +53,8 @@ extension SubtitleCue {
                 range = range.lowerBound..<source.index(before: range.upperBound)
             }
             return range
+        case "ass", "ssa":
+            return assSourceRange(source, cue: cue)
         default:
             return nil
         }
@@ -82,6 +90,8 @@ extension SubtitleCue {
             let content = source[from..<to]
             let start = content.firstMatch(of: /<p\b[^>]*>/.ignoresCase())?.range.upperBound ?? from
             result.replaceSubrange(start..<to, with: smiText(text))
+        case "ass", "ssa":
+            return retextASS(source, cue: cue, text: text)
         default: break
         }
         return result
@@ -89,10 +99,11 @@ extension SubtitleCue {
 
     /// 한 언어의 줄들을 SRT 원문으로. 끝이 없거나 시작보다 이른 줄은 duration 만큼 보여준다
     static func srtSource(_ cues: [SubtitleCue], duration: Int, newline: String = "\n") -> String {
-        cues.sorted { $0.start < $1.start }.enumerated().map { index, cue in
+        // 그리기만 하는 ASS 줄은 글자가 없어 뺀다
+        cues.filter { !($0.isASS && $0.text.isEmpty) }.sorted { $0.start < $1.start }.enumerated().map { index, cue in
             let end = cue.end.flatMap { $0 > cue.start ? $0 : nil } ?? cue.start + duration
             let timing = "\(clock(cue.start, separator: ",")) --> \(clock(end, separator: ","))"
-            return ([String(index + 1), timing] + lines(srtText(cue.markup))).joined(separator: newline) + newline
+            return ([String(index + 1), timing] + lines(srtText(cue.display))).joined(separator: newline) + newline
         }.joined(separator: newline)
     }
 
@@ -143,6 +154,8 @@ extension SubtitleCue {
             guard let blank = parse(marked, extension: type).first(where: { $0.startMark == cue.startMark })
             else { return source }
             return removingBlankSync(marked, cue: blank, keepsLastEnd: true)
+        case "ass", "ssa":
+            return deleteASS(source, cue: cue)
         default:
             return source
         }
@@ -158,6 +171,11 @@ extension SubtitleCue {
             var result = retime(source, extension: type, cue: first, start: first.start, end: end, in: [first, second])
             result = retext(result, extension: type, cue: first, text: text)
             return removingBlock(result, at: second.startMark)
+        case "ass", "ssa":
+            let end = [first.end, second.end].compactMap { $0 }.max()
+            var result = retime(source, extension: type, cue: first, start: first.start, end: end, in: [first, second])
+            result = retextASS(result, cue: first, text: text)
+            return deleteASS(result, cue: second)
         case "smi":
             // 두 줄 사이의 지우는 SYNC 와 뒤 줄의 SYNC 를 없앤다. 뒤 줄을 지우던 SYNC 가 합친 줄의 끝이 된다
             let syncs = syncMatches(in: source)

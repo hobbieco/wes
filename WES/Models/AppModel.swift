@@ -809,7 +809,7 @@ final class AppModel {
     /// 상태바에 보여줄 자막 수. 빈 줄도 센다
     var subtitleCount: String? {
         guard document != nil, let type = subtitle?.pathExtension.lowercased(),
-              ["srt", "smi"].contains(type) else { return nil }
+              MediaFolder.subtitleExtensions.contains(type) else { return nil }
         let count = visibleCues.count
         return "\(count) subtitle\(count == 1 ? "" : "s")"
     }
@@ -876,6 +876,8 @@ final class AppModel {
     /// 새 줄의 시작·종료. endingThere 면 time 에서 끝나고, 아니면 time 에서 시작한다
     private func newTimes(at time: Int, endingThere: Bool) -> (start: Int, end: Int)? {
         let duration = display.newDuration * 1000
+        // 넣은 줄을 시작 시간으로 다시 찾으므로 파일에 적히는 값으로 맞춘다
+        let time = subtitle.map { SubtitleCue.isASS($0.pathExtension) } == true ? SubtitleCue.assRounded(time) : time
         if endingThere {
             return SubtitleCue.newStart(endingAt: time, duration: duration, in: visibleCues).map { ($0, time) }
         }
@@ -886,7 +888,7 @@ final class AppModel {
         guard editingCue == nil else { return false }
         // 자막이 없으면 새로 만든다
         if let subtitle {
-            guard document != nil, ["srt", "smi"].contains(subtitle.pathExtension.lowercased()) else { return false }
+            guard document != nil, MediaFolder.isSubtitle(subtitle) else { return false }
         } else if video.map(MediaFolder.needsConversion) ?? true {
             return false
         }
@@ -1052,7 +1054,9 @@ final class AppModel {
                 document.source, extension: type, start: added.start, end: end,
                 text: content, language: added.language))
             parse()
-            selectedCue = visibleCues.first { $0.start == added.start }?.id
+            // ASS 는 같은 시간에 시작하는 줄이 있을 수 있다
+            let started = visibleCues.filter { $0.start == added.start }
+            selectedCue = (started.first { $0.markup == content } ?? started.first)?.id
         } else if let cue = cues.first(where: { $0.id == id }), content != cue.markup {
             edit(SubtitleCue.retext(document.source, extension: type, cue: cue, text: content))
             parse()
@@ -1183,7 +1187,7 @@ final class AppModel {
     }
 
     /// 보고 있는 자막을 저장 전의 편집까지 UTF-8 SRT 새 파일로 복사해 같은 탭에 연다. 원본은 그대로.
-    /// SMI 는 고른 언어만 담는다
+    /// SMI 는 고른 언어만, ASS 는 태그를 뺀 글자만 담는다
     func duplicate(chooseFile: @MainActor (URL, String) -> URL? = AppModel.askDuplicate) {
         guard canDuplicate, let subtitle, let document else { return }
         // 이름은 영상 이름(빈 탭이면 자막 이름에서 언어 코드를 뗀 것)에 다른 언어 코드를 붙여 제안한다
@@ -1200,7 +1204,7 @@ final class AppModel {
             return
         }
         let newline = document.lineEnding == "CRLF" ? "\r\n" : "\n"
-        // SRT 는 원문을 그대로, SMI 는 SRT 로 바꿔서
+        // SRT 는 원문을 그대로, 나머지는 SRT 로 바꿔서
         let text = subtitle.pathExtension.lowercased() == "srt"
             ? SubtitleText.saveLineEndings.contains(document.lineEnding)
                 ? SubtitleText.convert(document.source, toLineEnding: document.lineEnding) : document.source

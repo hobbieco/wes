@@ -16,6 +16,11 @@ struct SubtitleCue: Equatable, Identifiable {
     /// SMI 에서 종료가 되는 SYNC. endsAtBlank 면 지우는 SYNC, 아니면 다음 자막
     var endMark: Int?
     var endsAtBlank = false
+    /// ASS·SSA 의 줄. 겹치는 것이 보통이라 겹침을 막지 않는다
+    var isASS = false
+
+    /// 영상 위와 SRT 에 쓰는 내용. ASS 는 태그를 옮길 수 없어 글자만
+    var display: String { isASS ? text : markup }
 
     /// 내용 없는 줄. SRT 는 시간만 있는 블록, SMI 는 `<br>` 만 있는 SYNC 로 저장한다 (`&nbsp;` 는 지우는 표시)
     var isBlank: Bool { markup.isEmpty }
@@ -23,13 +28,14 @@ struct SubtitleCue: Equatable, Identifiable {
     /// 이보다 짧게 줄이지 않는다
     static let minimumDuration = 100
 
-    /// SRT, SMI 만 읽는다
+    /// SRT, SMI, ASS, SSA 를 읽는다
     static func parse(_ source: String, extension type: String) -> [SubtitleCue] {
         let source = source.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         var cues = switch type.lowercased() {
         case "srt": srt(source)
         case "smi": smi(source)
+        case "ass", "ssa": ass(source)
         default: [SubtitleCue]()
         }
         for index in cues.indices { cues[index].id = index }
@@ -43,7 +49,7 @@ struct SubtitleCue: Equatable, Identifiable {
     /// 시작·종료를 옮길 수 있는 범위. 같은 언어의 앞뒤 자막을 넘지 못한다.
     /// 원래부터 겹쳐 있으면 지금 위치까지는 허용한다
     func limits(in cues: [SubtitleCue]) -> (start: ClosedRange<Int>, end: ClosedRange<Int>?) {
-        let others = cues.filter { $0.id != id && $0.language.uppercased() == language.uppercased() }
+        let others = isASS ? [] : cues.filter { $0.id != id && $0.language.uppercased() == language.uppercased() }
         let previous = others.filter { $0.start <= start }.compactMap(\.end).max() ?? 0
         let next = others.filter { $0.start > start }.map(\.start).min() ?? .max
         let lower = min(previous, start)
@@ -76,7 +82,9 @@ struct SubtitleCue: Equatable, Identifiable {
         guard let a = cues.first(where: { $0.startMark == first.startMark }),
               let b = cues.first(where: { $0.startMark == second.startMark }) else { return source }
         switch type.lowercased() {
-        case "srt":
+        case "srt", "ass", "ssa":
+            // 겹쳐 있는 ASS 줄은 시간을 둔다. 한 줄이 다른 줄 안에 있으면 끝이 시작보다 앞설 수 있다
+            if first.isASS, second.start < firstEnd { return result }
             result = retime(result, extension: type, cue: a, start: a.start, end: newEnd, in: cues)
             let moved = parse(result, extension: type)
             guard let b = moved.first(where: { $0.startMark == second.startMark }) else { return source }
@@ -121,6 +129,8 @@ struct SubtitleCue: Equatable, Identifiable {
             if let end, end != cue.end {
                 edits.append((match.output.3.startIndex..<match.output.3.endIndex, clock(end, separator: separator)))
             }
+        case "ass", "ssa":
+            return retimeASS(source, cues: [cue]) { $0 == cue.start ? start : end ?? $0 }
         case "smi":
             let syncs = syncMatches(in: source)
             guard syncs.indices.contains(cue.startMark) else { return source }

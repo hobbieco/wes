@@ -91,7 +91,8 @@ struct TimeAdjust {
         if let limit, selected.contains(where: { moved($0.end ?? $0.start) > limit }) { throw .afterEnd }
         let ids = Set(selected.map(\.id))
         // 범위 밖 자막을 넘지 못한다 (원래 겹쳐 있던 만큼은 둔다)
-        for (language, group) in Dictionary(grouping: selected, by: { $0.language.uppercased() }) {
+        // ASS 는 겹침을 막지 않는다
+        for (language, group) in Dictionary(grouping: selected.filter { !$0.isASS }, by: { $0.language.uppercased() }) {
             let others = cues.filter { !ids.contains($0.id) && $0.language.uppercased() == language }
             let first = group.map(\.start).min() ?? 0
             let last = group.map { $0.end ?? $0.start }.max() ?? 0
@@ -104,6 +105,8 @@ struct TimeAdjust {
             return SubtitleCue.retimeSRT(source, cues: selected, moved: moved)
         case "smi":
             return applySMI(to: source, cues: cues, ids: ids, moved: moved)
+        case "ass", "ssa":
+            return SubtitleCue.retimeASS(source, cues: selected, moved: moved)
         default:
             return source
         }
